@@ -264,6 +264,16 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, ...result });
     }
 
+    if (req.method === "GET" && pathname === "/api/handoff/pending") {
+      const { readPendingHandoff } = await import("../../lib/handoff-bridge.mjs");
+      return sendJson(res, 200, { ok: true, handoff: readPendingHandoff() });
+    }
+
+    if (req.method === "POST" && pathname === "/api/handoff/consume") {
+      const { consumePendingHandoff } = await import("../../lib/handoff-bridge.mjs");
+      return sendJson(res, 200, { ok: true, handoff: consumePendingHandoff() });
+    }
+
     if (req.method === "POST" && pathname === "/api/session/delete") {
       const body = await readBody(req);
       const result = await store.deleteSessions(body.ids || []);
@@ -286,3 +296,10 @@ server.listen(PORT, HOST, () => {
     registerSidecarRuntime("azure-corridor", { port: __p, url: __u });
   } catch {}
 });
+
+function shutdownCorridor() {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1200).unref();
+}
+process.on("SIGINT", shutdownCorridor);
+process.on("SIGTERM", shutdownCorridor);

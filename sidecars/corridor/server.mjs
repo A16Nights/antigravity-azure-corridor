@@ -205,6 +205,28 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, result);
     }
 
+    if (req.method === "GET" && pathname === "/api/session/export") {
+      const { exportConversationTranscript } = await import("../../lib/exporter.mjs");
+      const id = String(url.searchParams.get("id") || "").trim();
+      if (!/^[A-Za-z0-9_-]{4,128}$/.test(id)) {
+        return sendJson(res, 400, { ok: false, error: "非法的会话 ID" });
+      }
+      const format = url.searchParams.get("format") === "html" ? "html" : "md";
+      const includeTools = url.searchParams.get("tools") === "1";
+      const brainDir = path.resolve(os.homedir(), ".gemini", "antigravity", "brain");
+      const tp = path.resolve(brainDir, id, ".system_generated", "logs", "transcript.jsonl");
+      if (!tp.startsWith(brainDir + path.sep)) {
+        return sendJson(res, 400, { ok: false, error: "禁止越界访问会话目录" });
+      }
+      const content = exportConversationTranscript(tp, { format, title: `Session ${id.slice(0, 8)}`, includeTools, redact: true });
+      res.writeHead(200, {
+        "Content-Type": format === "html" ? "text/html; charset=utf-8" : "text/markdown; charset=utf-8",
+        "Content-Disposition": `attachment; filename="session-${id.slice(0, 8)}.${format}"`
+      });
+      res.end(content);
+      return;
+    }
+
     if (req.method === "POST" && pathname === "/api/session/create") {
       const body = await readBody(req);
       const result = await store.createNativeSession({

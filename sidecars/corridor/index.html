@@ -1026,6 +1026,7 @@
                   ${s.stepCount ? `<span>${s.stepCount} 步</span>` : ""}
                   <span>${fmtTime(s.lastModifiedTime)}</span>
                 </div>
+                ${s.matchSnippet ? `<div class="card-snippet" style="font-size:11.5px;color:var(--text-muted);margin-top:4px;line-height:1.45;word-break:break-word;">${esc(s.matchSnippet).replace(/&lt;mark&gt;/gi, '<mark style="background:rgba(56,189,248,0.28);color:inherit;padding:0 2px;border-radius:3px;">').replace(/&lt;\/mark&gt;/gi, '</mark>')}</div>` : ""}
                 ${s.tags.length ? `<div class="meta-row">${s.tags.map((t) => `<span class="badge badge-tag" data-filter-tag="${esc(t)}" title="点击按 #${esc(t)} 筛选">#${esc(t)}</span>`).join("")}</div>` : ""}
               </div>
             </div>

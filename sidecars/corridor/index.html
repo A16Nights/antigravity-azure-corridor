@@ -1519,26 +1519,40 @@
     $("editCancel").onclick = () => $("editModal").classList.remove("show");
     $("editSave").onclick = async () => {
       if (!state.editingId) return;
-      const tags = $("editTags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-      const patch = {
-        title: $("editTitle").value.trim(),
-        conversationGroupId: $("editGroupId").value.trim()
-      };
-      if (tags.length > 0) patch.tags = tags;
-      await postApi("/api/session/update", { id: state.editingId, patch });
-      $("editModal").classList.remove("show");
-      showToast("已同步到官方");
-      await fetchState(true);
+      const btn = $("editSave");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const tags = $("editTags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+        const patch = {
+          title: $("editTitle").value.trim(),
+          conversationGroupId: $("editGroupId").value.trim(),
+          tags
+        };
+        await postApi("/api/session/update", { id: state.editingId, patch });
+        $("editModal").classList.remove("show");
+        showToast("已同步到官方");
+        await fetchState(true);
+      } finally {
+        btn.disabled = false;
+      }
     };
 
     $("deleteCancel").onclick = () => $("deleteModal").classList.remove("show");
     $("deleteConfirm").onclick = async () => {
       if (!state.deletingIds.length) return;
-      await postApi("/api/session/delete", { ids: state.deletingIds });
-      $("deleteModal").classList.remove("show");
-      state.selected.clear();
-      showToast("已永久删除官方会话");
-      await fetchState(true);
+      const btn = $("deleteConfirm");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await postApi("/api/session/delete", { ids: state.deletingIds });
+        $("deleteModal").classList.remove("show");
+        state.selected.clear();
+        showToast("已永久删除官方会话");
+        await fetchState(true);
+      } finally {
+        btn.disabled = false;
+      }
     };
 
     const PRESET_COLORS = ["#7dd3fc", "#f9a8d4", "#fcd34d", "#6ee7b7", "#c4b5fd", "#fda4af", "#fb923c"];

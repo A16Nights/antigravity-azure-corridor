@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -68,7 +68,11 @@ test("rescue-brief: blocks path traversal, strips multiline stack noise, redacts
       JSON.stringify({
         step_index: 3,
         type: "PLANNER_RESPONSE",
-        content: "TypeError: Cannot read properties of undefined\n    at run (D:\\b.mjs:10:2)"
+        content: {
+          parts: [
+            { text: "TypeError: Cannot read properties of undefined\n    at run (D:\\b.mjs:10:2)\n" + "x".repeat(300) }
+          ]
+        }
       }),
       JSON.stringify({
         step_index: 4,
@@ -136,6 +140,7 @@ test("corridor server: enforces quarantine API, invalid rescue id 400, Origin: n
       env: {
         ...process.env,
         LANXI_DATA_DIR: lanxiDir,
+        CORRIDOR_BRAIN_DIR: path.join(tmp, "brain"),
         PORT: "0",
         ANTIGRAVITY_SIDECAR_UI_TOKEN: "",
         ANTIGRAVITY_SIDECAR_AUTH_TOKEN: "",
@@ -193,9 +198,61 @@ test("corridor server: enforces quarantine API, invalid rescue id 400, Origin: n
         body: JSON.stringify({ conversationId: "conv-x", pad: "A".repeat(270 * 1024) })
       });
       assert.equal(huge.status, 413);
+
+      // 5) Origin: null 读接口（无 token 模式）返回 401
+      const csrfGetState = await fetch(`${base}/api/state`, { headers: { Origin: "null" } });
+      assert.equal(csrfGetState.status, 401);
+      const csrfGetExport = await fetch(`${base}/api/session/export?id=conv-exp-1`, { headers: { Origin: "null" } });
+      assert.equal(csrfGetExport.status, 401);
+
+      // 6) GET /api/session/export 端到端：支持 PLANNER_RESPONSE + 裸 Bearer/api_key 脱敏，非法 ID/default 返回 400
+      const expCid = "conv-exp-1";
+      const expDir = path.join(tmp, "brain", expCid, ".system_generated", "logs");
+      fs.mkdirSync(expDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(expDir, "transcript.jsonl"),
+        [
+          JSON.stringify({ type: "USER_INPUT", content: "请导出这条会话并脱敏 api_key=my_super_secret_12345" }),
+          JSON.stringify({
+            type: "PLANNER_RESPONSE",
+            content: { parts: [{ text: "真实助手回复内容，附带 Bearer token_secret_abcdef123456 测试。" }] }
+          })
+        ].join("\n") + "\n",
+        "utf8"
+      );
+      const expOk = await fetch(`${base}/api/session/export?id=${expCid}&format=md`);
+      assert.equal(expOk.status, 200);
+      const expMd = await expOk.text();
+      assert.equal(expMd.includes("真实助手回复内容"), true, "export must include PLANNER_RESPONSE assistant content");
+      assert.equal(expMd.includes("my_super_secret_12345"), false, "api_key must be redacted");
+      assert.equal(expMd.includes("token_secret_abcdef123456"), false, "bare Bearer token must be redacted");
+
+      const expBadDefault = await fetch(`${base}/api/session/export?id=default`);
+      assert.equal(expBadDefault.status, 400);
+      const expBadTrav = await fetch(`${base}/api/session/export?id=../x`);
+      assert.equal(expBadTrav.status, 400);
     } finally {
       child.kill();
     }
+
+    // 7) 前端清空标签回归断言：index.html 不再包含 if (tags.length > 0) patch.tags = tags
+    const html = fs.readFileSync(path.join(REPO_ROOT, "sidecars", "corridor", "index.html"), "utf8");
+    assert.equal(html.includes("if (tags.length > 0) patch.tags = tags"), false);
+
+    // 8) MCP corridor_get_rescue_brief 脏 ID 拦截返回 JSON-RPC error
+    const mcpInput = [
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "corridor_get_rescue_brief", arguments: { conversationId: "../../etc/passwd" } } }),
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "corridor_get_rescue_brief", arguments: { conversationId: "default" } } })
+    ].join("\n") + "\n";
+    const mcpRes = spawnSync(process.execPath, [path.join(REPO_ROOT, "mcp-server.mjs")], {
+      input: mcpInput,
+      encoding: "utf8",
+      timeout: 10000
+    });
+    assert.equal(mcpRes.status, 0, mcpRes.stderr);
+    const rpcLines = mcpRes.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.ok(rpcLines[0].error, "path traversal id must return JSON-RPC error");
+    assert.ok(rpcLines[1].error, "default id must return JSON-RPC error");
   } finally {
     try {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

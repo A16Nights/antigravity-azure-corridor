@@ -1,4 +1,5 @@
 import readline from "node:readline";
+import { sanitizeCorridorSessionId } from "./lib/lanxi-quarantine.mjs";
 import {
   getSidebarToolDefinition,
   getSidebarResourceDefinition,
@@ -101,7 +102,10 @@ async function handleMessage(msg) {
           return;
         }
         if (params?.name === "corridor_get_rescue_brief") {
-          const cid = String(params?.arguments?.conversationId || "").trim();
+          const cid = sanitizeCorridorSessionId(params?.arguments?.conversationId || "");
+          if (!cid) {
+            throw new Error("非法的会话 ID");
+          }
           const brief = await (await getCorridorStore()).getSessionRescueBrief(cid);
           send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(brief, null, 2) }] } });
           return;

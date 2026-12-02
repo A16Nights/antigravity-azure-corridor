@@ -15,6 +15,14 @@ test("Wave3: corridor reads and consumes compass rescue handoff while ignoring e
     const consumed = consumePendingHandoff({ handoffPath: hp });
     assert.equal(consumed.conversationId, "conv-99");
     assert.equal(fs.existsSync(hp), false);
+
+    // 真正构造过期记录（20 分钟前 > 15 分钟 TTL），断言返回 null
+    fs.writeFileSync(
+      hp,
+      JSON.stringify({ conversationId: "conv-expired", createdAt: Date.now() - 20 * 60 * 1000 }),
+      "utf8"
+    );
+    assert.equal(readPendingHandoff({ handoffPath: hp }), null);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

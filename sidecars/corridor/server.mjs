@@ -6,6 +6,7 @@ import { handleAzureOnboardingHttp, injectAzureOnboarding } from "../../lib/azur
 import { CORRIDOR_ONBOARDING_GUIDE } from "./onboarding-guide.mjs";
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -44,7 +45,8 @@ function isAllowedLocalOrigin(req) {
     return true;
   }
   if (origin === "null") {
-    return !isWrite;
+    // 无 TOKEN 时禁止 Origin: null 访问任意 /api/*（含读接口），有 TOKEN 时仍禁止写操作
+    return Boolean(TOKEN) && !isWrite;
   }
   try {
     const u = new URL(origin);
@@ -252,13 +254,16 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && pathname === "/api/session/export") {
       const { exportConversationTranscript } = await import("../../lib/exporter.mjs");
-      const id = String(url.searchParams.get("id") || "").trim();
-      if (!/^[A-Za-z0-9_-]{4,128}$/.test(id)) {
+      const id = sanitizeCorridorSessionId(url.searchParams.get("id") || "");
+      if (!id) {
         return sendJson(res, 400, { ok: false, error: "非法的会话 ID" });
       }
       const format = url.searchParams.get("format") === "html" ? "html" : "md";
       const includeTools = url.searchParams.get("tools") === "1";
-      const brainDir = path.resolve(os.homedir(), ".gemini", "antigravity", "brain");
+      const brainDir = path.resolve(
+        process.env.CORRIDOR_BRAIN_DIR ||
+          path.join(process.env.USERPROFILE || os.homedir(), ".gemini", "antigravity", "brain")
+      );
       const tp = path.resolve(brainDir, id, ".system_generated", "logs", "transcript.jsonl");
       if (!tp.startsWith(brainDir + path.sep)) {
         return sendJson(res, 400, { ok: false, error: "禁止越界访问会话目录" });

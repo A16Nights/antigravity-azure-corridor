@@ -10,6 +10,11 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { CorridorStore } from "../../lib/store.mjs";
+import {
+  sanitizeCorridorSessionId,
+  readLanxiQuarantinedSessions,
+  setLanxiSessionQuarantine
+} from "../../lib/lanxi-quarantine.mjs";
 import { listOfficialModels, resolveCurrentOfficialModel } from "../../lib/conversation-api.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,13 +30,31 @@ const TOKEN = (
 
 const store = new CorridorStore();
 
+const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 function isAllowedLocalOrigin(req) {
   const origin = String(req.headers?.origin || "").trim();
-  if (!origin || origin === "null") return true;
+  const isWrite = WRITE_METHODS.has(String(req.method || "GET").toUpperCase());
+  const contentType = String(req.headers?.["content-type"] || "").trim().toLowerCase();
+  const xrw = String(req.headers?.["x-requested-with"] || "").trim();
+  if (!origin) {
+    if (isWrite && !TOKEN) {
+      return contentType.includes("application/json") || Boolean(xrw);
+    }
+    return true;
+  }
+  if (origin === "null") {
+    return !isWrite;
+  }
   try {
     const u = new URL(origin);
     const h = u.hostname.toLowerCase();
-    return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
+    const isLocal = h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
+    if (!isLocal) return false;
+    if (isWrite && !TOKEN) {
+      return contentType.includes("application/json") || Boolean(xrw);
+    }
+    return true;
   } catch {
     return false;
   }
@@ -71,7 +94,8 @@ function readBody(req) {
       total += chunk.length;
       if (total > 256 * 1024) {
         settled = true;
-        req.destroy();
+        chunks.length = 0;
+        req.resume();
         const err = new Error("Request body too large");
         err.statusCode = 413;
         reject(err);
@@ -200,9 +224,30 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && pathname === "/api/session/rescue") {
-      const id = String(url.searchParams.get("id") || "").trim();
+      const id = sanitizeCorridorSessionId(url.searchParams.get("id") || "");
+      if (!id) {
+        return sendJson(res, 400, { ok: false, error: "非法的会话 ID" });
+      }
       const result = await store.getSessionRescueBrief(id);
       return sendJson(res, 200, result);
+    }
+
+    if (req.method === "GET" && pathname === "/api/quarantine") {
+      return sendJson(res, 200, {
+        ok: true,
+        quarantinedSessions: readLanxiQuarantinedSessions()
+      });
+    }
+
+    if (req.method === "POST" && pathname === "/api/session/quarantine") {
+      const body = await readBody(req);
+      const id = sanitizeCorridorSessionId(body.conversationId || body.id || "");
+      if (!id) {
+        return sendJson(res, 400, { ok: false, error: "非法的会话 ID" });
+      }
+      const quarantined = body.quarantined !== false;
+      const result = setLanxiSessionQuarantine(id, quarantined);
+      return sendJson(res, result.ok ? 200 : 500, result);
     }
 
     if (req.method === "GET" && pathname === "/api/session/export") {
@@ -282,15 +327,17 @@ const server = http.createServer(async (req, res) => {
 
     sendJson(res, 404, { ok: false, error: "Not Found" });
   } catch (err) {
-    sendJson(res, err?.statusCode || 500, { ok: false, error: String(err?.message || err) });
+    const code = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+    if (code === 413) res.setHeader("Connection", "close");
+    sendJson(res, code, { ok: false, error: String(err?.message || err) });
   }
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[azure-corridor] listening on http://${HOST}:${PORT}`);
+  const __a = server.address();
+  const __p = (__a && typeof __a === "object" && __a.port) ? __a.port : Number(PORT) || 0;
+  console.log(`[azure-corridor] listening on http://${HOST}:${__p}`);
   try {
-    const __a = server.address();
-    const __p = (__a && typeof __a === "object" && __a.port) ? __a.port : Number(PORT) || 0;
     const __t = (process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || process.env.ANTIGRAVITY_SIDECAR_AUTH_TOKEN || process.env.ANTIGRAVITY_SIDECAR_WEB_TOKEN || "").trim();
     const __u = __t ? `http://127.0.0.1:${__p}/?token=${encodeURIComponent(__t)}` : `http://127.0.0.1:${__p}/`;
     registerSidecarRuntime("azure-corridor", { port: __p, url: __u });

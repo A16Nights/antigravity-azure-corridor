@@ -21,6 +21,7 @@ import {
 } from "../lib/lanxi-quarantine.mjs";
 import { redactSecretsUnified } from "../lib/redact.mjs";
 import { parseTranscriptMessages } from "../lib/exporter.mjs";
+import { detectRecentActiveOfficialModel } from "../lib/conversation-api.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -305,6 +306,31 @@ test("exporter: PLANNER_RESPONSE with empty content and tool_calls exports and r
     assert.equal(withTools[0].text.includes("secret_token_987654321"), false);
     assert.equal(withTools[0].text.includes("[REDACTED]"), true);
   } finally {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {}
+  }
+});
+
+test("conversation-api: detectRecentActiveOfficialModel reads CORRIDOR_BRAIN_DIR without ReferenceError", () => {
+  const tmp = makeTmpDir("corridor-model-");
+  const prevBrainDir = process.env.CORRIDOR_BRAIN_DIR;
+  try {
+    const logsDir = path.join(tmp, "conv-active-1", ".system_generated", "logs");
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(logsDir, "transcript.jsonl"),
+      JSON.stringify({ type: "PLANNER_RESPONSE", model: "gemini-3-pro", content: "ok" }) + "\n",
+      "utf8"
+    );
+    process.env.CORRIDOR_BRAIN_DIR = tmp;
+    assert.equal(detectRecentActiveOfficialModel(), "gemini-3-pro");
+  } finally {
+    if (prevBrainDir === undefined) {
+      delete process.env.CORRIDOR_BRAIN_DIR;
+    } else {
+      process.env.CORRIDOR_BRAIN_DIR = prevBrainDir;
+    }
     try {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {}

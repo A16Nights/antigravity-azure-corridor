@@ -61,7 +61,7 @@ async function handleMessage(msg) {
           result: {
             protocolVersion: params?.protocolVersion || PROTOCOL_VERSION,
             capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "azure-corridor-nav", version: "1.3.1" }
+            serverInfo: { name: "azure-corridor-nav", version: "1.3.2" }
           }
         });
         return;

@@ -265,7 +265,8 @@ const server = http.createServer(async (req, res) => {
           path.join(process.env.USERPROFILE || os.homedir(), ".gemini", "antigravity", "brain")
       );
       const tp = path.resolve(brainDir, id, ".system_generated", "logs", "transcript.jsonl");
-      if (!tp.startsWith(brainDir + path.sep)) {
+      const brainPrefix = brainDir.endsWith(path.sep) ? brainDir : brainDir + path.sep;
+      if (!tp.startsWith(brainPrefix)) {
         return sendJson(res, 400, { ok: false, error: "禁止越界访问会话目录" });
       }
       const content = exportConversationTranscript(tp, { format, title: `Session ${id.slice(0, 8)}`, includeTools, redact: true });

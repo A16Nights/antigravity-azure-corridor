@@ -1161,8 +1161,12 @@
             showToast("已从官方归档恢复");
             await fetchState(true);
           } else if (act === "copy") {
-            await navigator.clipboard.writeText(id);
-            showToast("已复制会话 ID");
+            try {
+              await navigator.clipboard.writeText(id);
+              showToast("已复制会话 ID");
+            } catch {
+              showToast("复制失败，请手动复制");
+            }
           } else if (act === "edit") {
             openEditModal(item);
           } else if (act === "transfer") {
@@ -1306,8 +1310,12 @@
     $("rescueCopy").onclick = async () => {
       const txt = $("rescueBriefText").value.trim();
       if (!txt) return;
-      await navigator.clipboard.writeText(txt);
-      showToast("已复制脱敏抢救简报，可直接粘贴到新对话继续");
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast("已复制脱敏抢救简报，可直接粘贴到新对话继续");
+      } catch {
+        showToast("复制失败，请手动复制");
+      }
     };
     $("rescueNewSession").onclick = () => {
       const txt = $("rescueBriefText").value.trim();
@@ -1501,8 +1509,12 @@
     };
 
     $("btnCopyUrl").onclick = async () => {
-      await navigator.clipboard.writeText(window.location.href);
-      showToast("已复制全屏地址");
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        showToast("已复制全屏地址");
+      } catch {
+        showToast("复制失败，请手动复制");
+      }
     };
     function syncThemeIcon() {
       const isLight = document.documentElement.getAttribute("data-theme") === "light";
@@ -1533,7 +1545,7 @@
         $("editModal").classList.remove("show");
         showToast("已同步到官方");
         await fetchState(true);
-      } finally {
+      } catch {} finally {
         btn.disabled = false;
       }
     };
@@ -1550,7 +1562,7 @@
         state.selected.clear();
         showToast("已永久删除官方会话");
         await fetchState(true);
-      } finally {
+      } catch {} finally {
         btn.disabled = false;
       }
     };

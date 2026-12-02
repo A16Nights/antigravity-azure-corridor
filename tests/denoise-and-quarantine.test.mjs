@@ -19,6 +19,8 @@ import {
   readLanxiQuarantinedSessions,
   setLanxiSessionQuarantine
 } from "../lib/lanxi-quarantine.mjs";
+import { redactSecretsUnified } from "../lib/redact.mjs";
+import { parseTranscriptMessages } from "../lib/exporter.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -253,6 +255,55 @@ test("corridor server: enforces quarantine API, invalid rescue id 400, Origin: n
     const rpcLines = mcpRes.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
     assert.ok(rpcLines[0].error, "path traversal id must return JSON-RPC error");
     assert.ok(rpcLines[1].error, "default id must return JSON-RPC error");
+  } finally {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {}
+  }
+});
+
+test("redact: bare Bearer with Base64 trailing = / + leaves no residue", () => {
+  assert.equal(
+    redactSecretsUnified("Bearer dG9rZW5fMTIzNDU2Nzg== next"),
+    "Bearer [REDACTED] next"
+  );
+  assert.equal(
+    redactSecretsUnified("Bearer abcdef123456/+/="),
+    "Bearer [REDACTED]"
+  );
+});
+
+test("exporter: PLANNER_RESPONSE with empty content and tool_calls exports and redacts when includeTools is true", () => {
+  const tmp = makeTmpDir("corridor-exp-tools-");
+  try {
+    const tp = path.join(tmp, "transcript.jsonl");
+    fs.writeFileSync(
+      tp,
+      [
+        JSON.stringify({
+          type: "PLANNER_RESPONSE",
+          content: "",
+          tool_calls: [
+            {
+              name: "run_command",
+              args: { cmd: "curl -H 'Bearer dG9rZW5fMTIzNDU2Nzg==' https://example.com", api_key: "secret_token_987654321" }
+            }
+          ]
+        })
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    const withoutTools = parseTranscriptMessages(tp, { includeTools: false, redact: true });
+    assert.equal(withoutTools.length, 0);
+
+    const withTools = parseTranscriptMessages(tp, { includeTools: true, redact: true });
+    assert.equal(withTools.length, 1);
+    assert.equal(withTools[0].role, "Tool (run_command)");
+    assert.equal(withTools[0].text.includes("dG9rZW5fMTIzNDU2Nzg"), false);
+    assert.equal(withTools[0].text.includes("=="), false);
+    assert.equal(withTools[0].text.includes("secret_token_987654321"), false);
+    assert.equal(withTools[0].text.includes("[REDACTED]"), true);
   } finally {
     try {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

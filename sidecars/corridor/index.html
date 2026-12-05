@@ -1411,7 +1411,7 @@
     });
     $("btnEditQuickTags").onclick = () => openQuickTagsModal();
     $("qtCancelBtn").onclick = () => $("quickTagsModal").classList.remove("show");
-    $("quickTagsModal").onclick = (e) => { if (e.target === $("quickTagsModal")) $("quickTagsModal").classList.remove("show"); };
+    // 禁止点击遮罩误关弹窗（防止框选文字拖出窗口时误关）
     $("qtClearBtn").onclick = () => { state.qtDraftTags = []; renderQuickTagsPicker(); };
     const addCustomQuickTag = () => {
       const raw = $("qtCustomInput").value.trim().replace(/^#+/, "").trim();

@@ -331,6 +331,28 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, ...result });
     }
 
+    if (req.method === "POST" && pathname === "/api/session/move-workspace") {
+      const body = await readBody(req);
+      const rawIds = Array.isArray(body.ids) && body.ids.length ? body.ids : [body.id];
+      const ids = rawIds.map((x) => String(x || "").trim()).filter(Boolean);
+      const result = await store.moveSessionsInPlace({
+        ids,
+        targetProjectId: body.targetProjectId || ""
+      });
+      return sendJson(res, moveResultHttpCode(result), result);
+    }
+
+    if (req.method === "GET" && pathname === "/api/session/move-backups") {
+      const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit")) || 10));
+      return sendJson(res, 200, store.listMoveBackups(limit));
+    }
+
+    if (req.method === "POST" && pathname === "/api/session/move-rollback") {
+      const body = await readBody(req);
+      const result = await store.rollbackMove(body.backupId || "");
+      return sendJson(res, moveResultHttpCode(result), result);
+    }
+
     sendJson(res, 404, { ok: false, error: "Not Found" });
   } catch (err) {
     const code = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
@@ -353,6 +375,21 @@ server.listen(PORT, HOST, () => {
 function shutdownCorridor() {
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1200).unref();
+}
+
+/** 工作区移动 / 回滚接口的结果 code -> 规范 HTTP 状态码 */
+function moveResultHttpCode(result) {
+  if (result && result.ok) return 200;
+  switch (result?.code) {
+    case "INVALID_ARGS":
+      return 400;
+    case "SESSION_ACTIVE":
+      return 409;
+    case "SERVICE_UNAVAILABLE":
+      return 503;
+    default:
+      return 500;
+  }
 }
 process.on("SIGINT", shutdownCorridor);
 process.on("SIGTERM", shutdownCorridor);

@@ -314,6 +314,53 @@
       transition: opacity 0.2s; z-index: 12000;
     }
     .toast.show { opacity: 1; }
+
+    /* 原地移动（2.38+ 真迁移）模式切换卡片 */
+    .move-mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .move-mode-card {
+      position: relative; padding: 9px 10px; border-radius: 10px; cursor: pointer; text-align: left;
+      background: var(--bg); border: 1px solid var(--border); color: var(--text);
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+      font: inherit;
+    }
+    .move-mode-card:hover { transform: translateY(-2px); border-color: rgba(56, 189, 248, 0.5); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); }
+    .move-mode-card:active { transform: translateY(0); }
+    .move-mode-card.active {
+      border-color: var(--accent); background: var(--accent-soft);
+      box-shadow: 0 0 0 1px var(--accent) inset, 0 0 14px rgba(56, 189, 248, 0.28);
+    }
+    .move-mode-card .mmc-title { display: block; font-size: 12px; font-weight: 700; margin-bottom: 3px; }
+    .move-mode-card.active .mmc-title { color: var(--accent); }
+    .move-mode-card .mmc-desc { display: block; font-size: 10.5px; color: var(--text-muted); line-height: 1.5; }
+    .move-mode-card.disabled { opacity: 0.45; cursor: not-allowed; }
+    .move-mode-card.disabled:hover { transform: none; border-color: var(--border); box-shadow: none; }
+    .mmc-tag {
+      display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 5px; font-size: 9.5px;
+      background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.35); vertical-align: 1px;
+    }
+
+    /* 原地移动成功横幅 */
+    .move-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      margin-bottom: 10px; padding: 9px 12px; border-radius: 10px; font-size: 12px; color: var(--text);
+      background: linear-gradient(135deg, rgba(52, 211, 153, 0.14), var(--accent-soft));
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      animation: moveBannerIn 0.25s ease;
+    }
+    .move-banner.show { display: flex; }
+    @keyframes moveBannerIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+    .move-banner-actions { display: flex; gap: 6px; }
+
+    /* 原地移动备份记录 */
+    .backup-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg);
+      margin-bottom: 6px; transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    }
+    .backup-row:hover { border-color: rgba(56, 189, 248, 0.5); background: var(--bg-hover); transform: translateY(-1px); }
+    .backup-row:active { transform: translateY(0); }
+    .backup-meta { font-size: 11.5px; color: var(--text-muted); line-height: 1.6; min-width: 0; }
+    .backup-meta strong { color: var(--text); }
   </style>
 </head>
 <body>
@@ -367,6 +414,14 @@
     <div class="batch-bar" id="batchBar">
       <div>已选 <strong id="selectedCount">0</strong> 项</div>
       <div class="toolbar-row" id="batchActions"></div>
+    </div>
+
+    <div class="move-banner" id="moveSuccessBanner">
+      <div id="moveSuccessText"></div>
+      <div class="move-banner-actions">
+        <button class="btn btn-sm btn-primary" id="moveRollbackBtn">↩ 一键撤回</button>
+        <button class="btn btn-sm" id="moveBannerClose">知道了</button>
+      </div>
     </div>
 
     <div id="corridor-tabbar" class="azure-tabbar" style="display:none;"></div>
@@ -438,7 +493,20 @@
   <!-- 跨工作区转移续聊弹窗 -->
   <div class="modal-backdrop" id="transferModal">
     <div class="modal">
-      <h3>转移会话到其他工作区</h3>
+      <h3 id="transferModalTitle">转移会话到其他工作区</h3>
+      <div class="move-mode-switch" id="moveModeSwitch">
+        <button type="button" class="move-mode-card active" id="moveModeInplace">
+          <span class="mmc-title">原地移动 <span class="mmc-tag">2.38+ 推荐</span></span>
+          <span class="mmc-desc">直接修改底层归属，不新建多余会话、完整保留历史，自动生成备份可一键回滚。</span>
+        </button>
+        <button type="button" class="move-mode-card" id="moveModeHandoff">
+          <span class="mmc-title">交接续聊（新建会话）</span>
+          <span class="mmc-desc">在目标工作区新建原生续接会话，继承标题、标签与分组，可选归档原会话。</span>
+        </button>
+      </div>
+      <div class="hint-box" id="transferInplaceHint" style="display:none;">
+        原地修改会话所属工作区，自动创建备份。移动完成后<strong>重启 Antigravity</strong> 即可在左侧边栏看到最新分区。
+      </div>
       <div class="hint-box" id="transferHint">
         Antigravity 官方将原会话的 <code>projectId</code> 锁定为创建时不可变属性。确认后将在目标工作区新建原生续接会话（继承标题、标签、置顶、收藏与分组并携带原会话引用），可选自动归档原会话。
       </div>
@@ -446,7 +514,7 @@
         <label>目标官方工作区</label>
         <select id="transferTargetProject"></select>
       </div>
-      <div class="field">
+      <div class="field" id="transferModelField">
         <label>选择官方模型</label>
         <select id="transferModel">
           <option value="">默认（当前使用模型）</option>
@@ -455,11 +523,11 @@
           <option value="flash_lite">通用档位：flash_lite</option>
         </select>
       </div>
-      <div class="field">
+      <div class="field" id="transferNoteField">
         <label>补充交接说明（可选）</label>
         <input id="transferNote" placeholder="例如：请在这个工作区继续改代码..." />
       </div>
-      <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+      <label id="transferArchiveRow" style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
         <input type="checkbox" id="transferArchiveSource" checked />
         <span>转移后自动将原会话在官方归档</span>
       </label>
@@ -558,7 +626,10 @@
       editingId: null,
       inlineEditingId: null,
       transferSourceId: null,
+      transferMode: "inplace",
+      transferBatchIds: [],
       deletingIds: [],
+      lastMoveBackup: null,
       renamedColor: "#7dd3fc",
       renderLimit: 60
     };
@@ -844,6 +915,7 @@
           <button class="btn btn-sm" id="bPin">📌 置顶</button>
           <button class="btn btn-sm" id="bStar">★ 收藏</button>
           <button class="btn btn-sm" id="bAddTag">+ 官方标签</button>
+          <button class="btn btn-sm" id="bMoveWorkspace" title="原地修改所选会话所属工作区（2.38+ 真迁移，可回滚）">📦 移动工作区</button>
           <button class="btn btn-sm btn-primary" id="bArchive">批量归档</button>
         `;
         $("bSelectAll").onclick = () => { visibleList.forEach((s) => state.selected.add(s.id)); render(); };
@@ -872,6 +944,7 @@
           showToast(`已为 ${state.selected.size} 条会话添加官方标签`);
           await fetchState(true);
         };
+        $("bMoveWorkspace").onclick = () => openBatchTransferModal([...state.selected]);
         $("bArchive").onclick = async () => {
           if (!state.selected.size) return showToast("请先勾选会话");
           await postApi("/api/session/batch", { ids: [...state.selected], action: "archive" });
@@ -883,11 +956,13 @@
         act.innerHTML = `
           <button class="btn btn-sm" id="bSelectAll">全选当前 (${visibleList.length})</button>
           <button class="btn btn-sm" id="bClear">清空</button>
+          <button class="btn btn-sm" id="bMoveWorkspace" title="原地修改所选会话所属工作区（2.38+ 真迁移，可回滚）">📦 移动工作区</button>
           <button class="btn btn-sm btn-primary" id="bRestore">批量恢复</button>
           <button class="btn btn-sm btn-danger" id="bDelete">批量永久删除</button>
         `;
         $("bSelectAll").onclick = () => { visibleList.forEach((s) => state.selected.add(s.id)); render(); };
         $("bClear").onclick = () => { state.selected.clear(); render(); };
+        $("bMoveWorkspace").onclick = () => openBatchTransferModal([...state.selected]);
         $("bRestore").onclick = async () => {
           if (!state.selected.size) return showToast("请先勾选会话");
           await postApi("/api/session/batch", { ids: [...state.selected], action: "unarchive" });
@@ -949,6 +1024,14 @@
         area.querySelectorAll("[data-color]").forEach((sw) => {
           sw.onclick = () => updateColor(sw.getAttribute("data-color"));
         });
+        const backupCard = document.createElement("div");
+        backupCard.className = "card";
+        backupCard.innerHTML = `
+          <div style="font-weight:700; font-size:14px; margin-bottom:8px;">原地移动备份记录</div>
+          <div id="moveBackupsList" style="font-size:12px; color:var(--text-muted);">加载中...</div>
+        `;
+        area.appendChild(backupCard);
+        loadMoveBackupsCard();
         return;
       }
 
@@ -1022,6 +1105,7 @@
                 <div class="meta-row">
                   ${s.isRunning ? `<span class="badge badge-run">● 运行中</span>` : ""}
                   <span class="badge badge-proj" title="${esc((s.projectFolders || []).join("\n"))}">${esc(s.projectName)}</span>
+                  ${s.pendingRestart === true ? `<span class="badge badge-proj" title="工作区迁移已写入，重启 Antigravity 后正式生效">待重启生效</span>` : ""}
                   ${s.conversationGroupId ? `<span class="badge badge-grp">组: ${esc(s.conversationGroupId)}</span>` : ""}
                   ${s.stepCount ? `<span>${s.stepCount} 步</span>` : ""}
                   <span>${fmtTime(s.lastModifiedTime)}</span>
@@ -1265,10 +1349,59 @@
       setTimeout(() => $("newSessionTitle").focus(), 40);
     }
 
+    function populateInplaceProjectSelect(selectEl, excludeProjectId = "") {
+      const list = state.data.projects || [];
+      let html = list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+      if (!list.some((p) => p.id === "outside-of-project")) {
+        html += `<option value="outside-of-project">未分类</option>`;
+      }
+      selectEl.innerHTML = html;
+      const firstOther = list.find((p) => p.id !== excludeProjectId);
+      if (firstOther && [...selectEl.options].some((o) => o.value === firstOther.id)) {
+        selectEl.value = firstOther.id;
+      }
+    }
+
+    function setTransferMode(mode) {
+      const inplace = mode === "inplace";
+      state.transferMode = inplace ? "inplace" : "handoff";
+      $("moveModeInplace").classList.toggle("active", inplace);
+      $("moveModeHandoff").classList.toggle("active", !inplace);
+      $("transferInplaceHint").style.display = inplace ? "" : "none";
+      $("transferHint").style.display = inplace ? "none" : "";
+      $("transferModelField").style.display = inplace ? "none" : "";
+      $("transferNoteField").style.display = inplace ? "none" : "";
+      $("transferArchiveRow").style.display = inplace ? "none" : "flex";
+      $("transferConfirm").textContent = inplace ? "确认原地移动" : "确认转移";
+      const sel = $("transferTargetProject");
+      const cur = sel.value;
+      if (inplace) {
+        const src = (state.data.sessions || []).find((s) => s.id === state.transferSourceId);
+        populateInplaceProjectSelect(sel, src ? src.projectId : "");
+      } else {
+        const src = (state.data.sessions || []).find((s) => s.id === state.transferSourceId);
+        const others = (state.data.projects || []).filter((p) => p.id !== (src ? src.projectId : ""));
+        populateProjectSelect(sel, others[0]?.id || "");
+      }
+      if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
+    }
+
+    function openBatchTransferModal(ids) {
+      state.transferBatchIds = [...new Set((ids || []).map((x) => String(x || "").trim()).filter(Boolean))];
+      if (!state.transferBatchIds.length) return showToast("请先勾选会话");
+      state.transferSourceId = null;
+      $("transferModalTitle").textContent = `批量原地移动 ${state.transferBatchIds.length} 条会话`;
+      $("moveModeSwitch").style.display = "none";
+      setTransferMode("inplace");
+      $("transferModal").classList.add("show");
+    }
+
     function openTransferModal(item) {
       state.transferSourceId = item.id;
-      const others = (state.data.projects || []).filter((p) => p.id !== item.projectId);
-      populateProjectSelect($("transferTargetProject"), others[0]?.id || "");
+      state.transferBatchIds = [];
+      $("transferModalTitle").textContent = "转移会话到其他工作区";
+      $("moveModeSwitch").style.display = "";
+      setTransferMode("inplace");
       populateModelSelect($("transferModel"), "", currentOfficialModelMeta);
       loadOfficialModels(false, item.id).then((res) => {
         if (state.transferSourceId === item.id) {
@@ -1483,14 +1616,110 @@
       } catch {} finally { btn.disabled = false; }
     };
 
+    async function loadMoveBackupsCard() {
+      const listEl = $("moveBackupsList");
+      if (!listEl) return;
+      try {
+        const tok = new URLSearchParams(location.search).get("token") || "";
+        const headers = tok ? { "X-Codeium-Sidecar-Token": tok } : {};
+        const res = await fetch("/api/session/move-backups?limit=5", { headers });
+        const json = await res.json();
+        if (!listEl.isConnected) return;
+        const backups = Array.isArray(json?.backups) ? json.backups : [];
+        if (!backups.length) {
+          listEl.innerHTML = `<div style="font-size:12px; color:var(--text-muted);">暂无原地移动备份记录</div>`;
+          return;
+        }
+        listEl.innerHTML = backups.map((b) => {
+          const name = b.targetProjectId === "outside-of-project" ? "未分类" : (
+            (state.data.projects || []).find((p) => p.id === b.targetProjectId)?.name || b.targetProjectId || "未知工作区"
+          );
+          return `
+            <div class="backup-row">
+              <div class="backup-meta">
+                <strong>${esc(name)}</strong> · ${(b.conversationIds || []).length} 条会话<br />
+                <span>${esc(fmtTime(b.createdAt) || b.createdAt || "")}</span>
+              </div>
+              <button class="btn btn-sm" data-backup-restore="${esc(b.backupId)}">还原</button>
+            </div>
+          `;
+        }).join("");
+        listEl.querySelectorAll("[data-backup-restore]").forEach((btn) => {
+          btn.onclick = async () => {
+            const backupId = btn.getAttribute("data-backup-restore");
+            if (!confirm(`确认还原备份 ${backupId}？将撤销对应的原地移动。`)) return;
+            try {
+              await postApi("/api/session/move-rollback", { backupId });
+              showToast("已还原备份，重启 Antigravity 后生效");
+              await fetchState(true);
+              loadMoveBackupsCard();
+            } catch {}
+          };
+        });
+      } catch {
+        if (listEl.isConnected) listEl.innerHTML = `<div style="font-size:12px; color:var(--text-muted);">备份记录加载失败</div>`;
+      }
+    }
+
+    function showMoveSuccessBanner(count, targetName, backupId) {
+      state.lastMoveBackup = backupId || null;
+      $("moveSuccessText").textContent = `已将 ${count} 条会话原地移至「${targetName}」，重启 Antigravity 后左侧边栏生效`;
+      $("moveRollbackBtn").style.display = backupId ? "" : "none";
+      $("moveSuccessBanner").classList.add("show");
+    }
+
+    function hideMoveSuccessBanner() {
+      $("moveSuccessBanner").classList.remove("show");
+    }
+
+    async function rollbackLastMove(backupId) {
+      const id = String(backupId || state.lastMoveBackup || "").trim();
+      if (!id) return;
+      await postApi("/api/session/move-rollback", { backupId: id });
+      state.lastMoveBackup = null;
+      hideMoveSuccessBanner();
+      showToast("已撤回上次原地移动，重启 Antigravity 后生效");
+      await fetchState(true);
+      loadMoveBackupsCard();
+    }
+
+    $("moveBannerClose").onclick = hideMoveSuccessBanner;
+    $("moveRollbackBtn").onclick = () => rollbackLastMove();
+
+    $("moveModeInplace").onclick = () => setTransferMode("inplace");
+    $("moveModeHandoff").onclick = () => { if (!state.transferBatchIds.length) setTransferMode("handoff"); };
+
     $("transferCancel").onclick = () => $("transferModal").classList.remove("show");
     $("transferConfirm").onclick = async () => {
-      if (!state.transferSourceId) return;
       const btn = $("transferConfirm");
       if (btn.disabled) return;
+      const targetProjectId = $("transferTargetProject").value;
+      if (state.transferMode === "inplace") {
+        const ids = state.transferBatchIds.length ? [...state.transferBatchIds] : (state.transferSourceId ? [state.transferSourceId] : []);
+        if (!ids.length) return;
+        btn.disabled = true;
+        try {
+          const r = await postApi("/api/session/move-workspace", { ids, targetProjectId });
+          $("transferModal").classList.remove("show");
+          const targetName = $("transferTargetProject").selectedOptions[0]?.textContent || targetProjectId;
+          const movedIds = Array.isArray(r?.movedIds) && r.movedIds.length ? r.movedIds : ids;
+          // 0 延迟乐观刷新
+          movedIds.forEach((id) => {
+            const s = (state.data.sessions || []).find((x) => x.id === id);
+            if (s) { s.projectId = targetProjectId; s.projectName = targetName; }
+          });
+          state.transferBatchIds = [];
+          state.selected.clear();
+          render();
+          showMoveSuccessBanner(movedIds.length, targetName, r?.backupId);
+          loadMoveBackupsCard();
+          await fetchState(true);
+        } catch {} finally { btn.disabled = false; }
+        return;
+      }
+      if (!state.transferSourceId) return;
       btn.disabled = true;
       try {
-        const targetProjectId = $("transferTargetProject").value;
         const model = $("transferModel").value.trim();
         const note = $("transferNote").value.trim();
         const archiveSource = $("transferArchiveSource").checked;

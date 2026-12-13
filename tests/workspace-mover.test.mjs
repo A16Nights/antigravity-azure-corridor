@@ -327,6 +327,63 @@ test("workspace-mover: in-place move to Chinese-path workspace and back to outsi
 // 3. 批量移动与安全拦截
 // ---------------------------------------------------------------------------
 
+test("workspace-mover: checkpoint idle WAL and preserve committed data", async () => {
+  const tmp = makeTmpDir();
+  try {
+    const cid = "conv-wal-idle";
+    const dbPath = path.join(tmp, "conversations", `${cid}.db`);
+    const source = path.join(tmp, "source.db");
+    makeConversationDb(source, Buffer.alloc(0));
+    fs.mkdirSync(path.dirname(dbPath));
+    const db = new DatabaseSync(source);
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      db.prepare("UPDATE trajectory_metadata_blob SET data = ?").run(buildOriginalTrajectory());
+      // 最后一个连接关闭时 SQLite 会清理 WAL，先保存提交后静止的主库和 WAL 快照。
+      for (const suffix of ["", "-wal"]) fs.copyFileSync(source + suffix, dbPath + suffix);
+    } finally {
+      db.close();
+    }
+    assert.ok(fs.statSync(dbPath + "-wal").size > 0);
+    const res = await moveConversationsInPlace({
+      conversationIds: [cid], targetProjectId: PROJECT_ID, targetFolderUri: FOLDER_URI,
+      antigravityDir: tmp, backupRootDir: path.join(tmp, "backups")
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assertMovedTrajectory(readTrajectoryBlob(dbPath), "idle WAL");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("workspace-mover: uncommitted WAL writer blocks move before backup", async () => {
+  const tmp = makeTmpDir();
+  try {
+    const cid = "conv-wal-busy";
+    const dbPath = path.join(tmp, "conversations", `${cid}.db`);
+    const backupRootDir = path.join(tmp, "backups");
+    makeConversationDb(dbPath, buildOriginalTrajectory());
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA user_version = 1; BEGIN IMMEDIATE; DELETE FROM trajectory_metadata_blob");
+      assert.ok(fs.statSync(dbPath + "-wal").size > 0);
+      const res = await moveConversationsInPlace({
+        conversationIds: [cid], targetProjectId: PROJECT_ID, targetFolderUri: FOLDER_URI,
+        antigravityDir: tmp, backupRootDir
+      });
+      assert.equal(res.ok, false);
+      assert.equal(res.code, "SESSION_ACTIVE");
+      assert.match(res.error, /未合并的 WAL/);
+      assert.equal(fs.existsSync(backupRootDir), false);
+    } finally {
+      db.close();
+    }
+    assert.deepEqual(readTrajectoryBlob(dbPath), buildOriginalTrajectory());
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("workspace-mover: batch move, SESSION_ACTIVE interception and path traversal rejection", async () => {
   const tmp = makeTmpDir("corridor-mover-batch-");
   try {
@@ -369,19 +426,6 @@ test("workspace-mover: batch move, SESSION_ACTIVE interception and path traversa
     assert.equal(active.ok, false);
     assert.equal(active.code, "SESSION_ACTIVE");
     assert.equal(readTrajectoryBlob(path.join(agDir, "conversations", `${cidA}.db`)).equals(beforeA), true, "拦截后文件未改动");
-
-    // 非空 WAL 且未传 allowWal -> SESSION_ACTIVE
-    const walPath = path.join(agDir, "conversations", `${cidB}.db-wal`);
-    fs.writeFileSync(walPath, Buffer.alloc(16, 0xab));
-    const walBlock = await moveConversationsInPlace({
-      conversationIds: [cidB],
-      targetProjectId: "outside-of-project",
-      antigravityDir: agDir,
-      backupRootDir: backupRoot
-    });
-    assert.equal(walBlock.ok, false);
-    assert.equal(walBlock.code, "SESSION_ACTIVE");
-    fs.unlinkSync(walPath);
 
     // 路径穿越拦截
     const trav1 = await moveConversationsInPlace({

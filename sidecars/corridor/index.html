@@ -722,7 +722,10 @@
       return json;
     }
 
-    async function fetchState(forceNative = false) {
+    let stateRequestId = 0;
+    async function fetchState(forceNative = false, auto = false) {
+      const requestId = ++stateRequestId;
+      const query = state.query;
       const params = new URLSearchParams();
       if (state.query.trim()) params.set("q", state.query.trim());
       if (forceNative) params.set("force", "1");
@@ -731,12 +734,16 @@
       const res = await fetch(`/api/state?${params.toString()}`, { headers });
       const json = await res.json();
       if (json.ok) {
+        // 请求期间可能开始编辑、搜索或手动刷新，丢弃过期的轮询结果。
+        if (auto && (requestId !== stateRequestId || query !== state.query || isUserInteractingForAutoRefresh())) return;
+        const scrollY = window.scrollY;
         state.data = json;
         if (json.uiPrefs && Array.isArray(json.uiPrefs.pinnedFilterTags)) {
           state.pinnedFilterTags = json.uiPrefs.pinnedFilterTags;
         }
         updateFilterOptions();
         render();
+        if (auto && window.scrollY !== scrollY) window.scrollTo(window.scrollX, scrollY);
       }
     }
 
@@ -1849,15 +1856,30 @@
       document.documentElement.style.setProperty("--renamed-color", c);
     }
 
-    let lastAutoRefresh = 0;
-    function silentAutoRefresh() {
-      if (state.inlineEditingId) return;
-      if (document.querySelector(".modal-backdrop.show")) return;
-      const now = Date.now();
-      if (now - lastAutoRefresh < 2000) return;
-      lastAutoRefresh = now;
-      fetchState();
+    let _autoRefreshBusy = false;
+    let dragging = false;
+    document.addEventListener("dragstart", () => { dragging = true; }, true);
+    document.addEventListener("dragend", () => { dragging = false; }, true);
+
+    function isUserInteractingForAutoRefresh() {
+      if (document.hidden || dragging || state.inlineEditingId || state.batchMode || state.selected.size) return true;
+      const active = document.activeElement;
+      if (active?.isContentEditable || active?.matches("input, textarea, select")) return true;
+      return Array.from(document.querySelectorAll(".modal-backdrop, .modal, dialog[open], [role='dialog']"))
+        .some(el => el.matches(".open, .show, dialog[open]") ||
+          (el.getClientRects().length && getComputedStyle(el).visibility !== "hidden"));
     }
+
+    async function silentAutoRefresh() {
+      if (_autoRefreshBusy || isUserInteractingForAutoRefresh()) return;
+      _autoRefreshBusy = true;
+      try {
+        await fetchState(false, true);
+      } catch {} finally {
+        _autoRefreshBusy = false;
+      }
+    }
+    setInterval(silentAutoRefresh, 5000);
     window.addEventListener("focus", silentAutoRefresh);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) silentAutoRefresh();
